@@ -1,7 +1,7 @@
 /*
  * File: TapeService.c
  *
- * Reads the 6 tape sensors, decides for each one whether it sees tape, posts
+ * Reads the 7 tape sensors, decides for each one whether it sees tape, posts
  * TAPE_CHANGED when any decision changes, and shows every decision on an LED.
  *
  * Sensor signal (measured):
@@ -107,7 +107,6 @@ static uint8_t tapeSeen[NUM_TAPE_SENSORS];  // saved decision per sensor
 static uint8_t offCount[NUM_TAPE_SENSORS];  // readings in a row below the off threshold
 static unsigned int reading[NUM_TAPE_SENSORS];  // last raw reading per sensor (ADC counts)
 static uint8_t currentMask = 0;             // last mask posted
-static uint8_t ledsFrozen = FALSE;          // Tape_FreezeLeds(): someone else owns the LEDs now
 
 static uint8_t MyPriority;
 
@@ -198,9 +197,7 @@ ES_Event RunTapeService(ES_Event ThisEvent)
         }
     }
 
-    if (!ledsFrozen) {
-        ShowTapeLeds();
-    }
+    ShowTapeLeds();
 
     // Post only when at least one sensor's decision changed
     if (newMask != currentMask) {
@@ -230,11 +227,6 @@ ES_Event RunTapeService(ES_Event ThisEvent)
     ES_Timer_InitTimer(TAPE_TIMER, TAPE_SAMPLE_MS);
 
     return ReturnEvent;
-}
-
-void Tape_FreezeLeds(void)
-{
-    ledsFrozen = TRUE;
 }
 
 uint8_t Tape_GetMask(void)

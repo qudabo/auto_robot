@@ -51,10 +51,7 @@ typedef enum {
     ES_TIMERACTIVE, /* signals that a timer has become active */
     ES_TIMERSTOPPED, /* signals that a timer has stopped*/
     /* User-defined events start here */
-    TAPE_CHANGED, /* 10  param = tape mask (bit 3 unused: no MC sensor) */
-    BATTERY_LOW, /* 11  param = mV */
-    PERIMETER_FOUND, /* 12  returned by Find perimeter */
-    LINE_LOST, /* 13  returned by Follow perimeter */
+    TAPE_CHANGED, /* 10  param = tape mask (Robot.h) */
     /* User-defined events end here */
     NUMBEROFEVENTS,
 } ES_EventTyp_t;
@@ -71,9 +68,6 @@ static const char *EventNames[] = {
 	"ES_TIMERACTIVE",
 	"ES_TIMERSTOPPED",
 	"TAPE_CHANGED",
-	"BATTERY_LOW",
-	"PERIMETER_FOUND",
-	"LINE_LOST",
 	"NUMBEROFEVENTS",
 };
 
@@ -96,9 +90,9 @@ static const char *EventNames[] = {
 #define TIMER_UNUSED ((pPostFunc)0)
 #define TIMER0_RESP_FUNC TIMER_UNUSED
 #define TIMER1_RESP_FUNC PostTapeService
-#define TIMER2_RESP_FUNC PostTopHSM      /* top level: start delay */
-#define TIMER3_RESP_FUNC PostTopHSM      /* Find perimeter */
-#define TIMER4_RESP_FUNC PostTopHSM      /* Follow perimeter */
+#define TIMER2_RESP_FUNC PostTopHSM      /* corner test: start delay, kick */
+#define TIMER3_RESP_FUNC PostTopHSM      /* corner test: pre-swing, swing */
+#define TIMER4_RESP_FUNC PostTopHSM      /* corner test: steering ramp */
 #define TIMER5_RESP_FUNC PostTestHarness /* harness snapshots, motor test */
 #define TIMER6_RESP_FUNC TIMER_UNUSED
 #define TIMER7_RESP_FUNC TIMER_UNUSED
@@ -119,9 +113,9 @@ static const char *EventNames[] = {
 // the timer number matches where the timer event will be routed
 
 #define TAPE_TIMER        1
-#define TOP_TIMER         2
-#define FIND_PERIM_TIMER  3
-#define FOLLOW_TIMER      4
+#define KICK_TIMER        2
+#define CORNER_TIMER      3
+#define RAMP_TIMER        4
 #define HARNESS_TIMER     5
 
 

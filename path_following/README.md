@@ -82,7 +82,7 @@ State lines `S,<ms>,CT,<state>`, plus `T` (tape, 7 digits: FL FC FR BL BC BR CR)
 ## Never shuts off
 
 As in `straight_test`: `AD.c` has the course library's low-battery sleep removed,
-`EventCheckers.c` never posts `BATTERY_LOW`, and after a brownout reset it drives again at once.
+`EventCheckers.c` has no battery check, and after a brownout reset it drives again at once.
 
 **Brownout indicator:** a supply dip (motors starting hard on a weak battery) can still reset
 the board; software can't prevent that. After such a reset, **all four LEDs of bank 3 light

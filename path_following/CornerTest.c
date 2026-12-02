@@ -85,10 +85,6 @@
 #define SWING_EXTRA_MS  400
 #define BLIND_MAX_MS    1500    // back row ignored at most this long after a corner
 
-#define KICK_TIMER   TOP_TIMER
-#define RAMP_TIMER   FOLLOW_TIMER        // free in this test
-#define CORNER_TIMER FIND_PERIM_TIMER    // free in this test
-
 typedef enum {
     CT_WAIT,        // 3 s start delay
     CT_READY,       // needs FC and BC on tape
@@ -208,6 +204,13 @@ static void Kick(void)
     SetState(CT_KICK, "Kick");
 }
 
+static void KickIfOnLine(uint8_t m)
+{
+    if (ON(m, FC_BIT) && ON(m, BC_BIT)) {
+        Kick();
+    }
+}
+
 static void BackBlindCheck(uint8_t m)
 {
     if (backBlind && (ON(m, BC_BIT) || (ES_Timer_GetTime() - blindStart) >= BLIND_MAX_MS)) {
@@ -308,19 +311,13 @@ ES_Event RunCornerTest(ES_Event ThisEvent)
     case CT_WAIT:
         if (RobotTimer_Expired(ThisEvent, KICK_TIMER)) {
             SetState(CT_READY, "Stop_need_FC_and_BC");
-            m = Tape_GetMask();
-            if (ON(m, FC_BIT) && ON(m, BC_BIT)) {
-                Kick();
-            }
+            KickIfOnLine(Tape_GetMask());
         }
         break;
 
     case CT_READY:
         if (ThisEvent.EventType == TAPE_CHANGED) {
-            m = (uint8_t) ThisEvent.EventParam;
-            if (ON(m, FC_BIT) && ON(m, BC_BIT)) {
-                Kick();
-            }
+            KickIfOnLine((uint8_t) ThisEvent.EventParam);
         }
         break;
 

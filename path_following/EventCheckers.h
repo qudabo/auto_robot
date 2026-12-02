@@ -1,11 +1,8 @@
 /*
  * File: EventCheckers.h
  *
- * Event checker for the perimeter test build (design 4.4):
- *   CheckBattery - BATTERY_LOW once, after the battery reads low for 1 s
- *
- * Remember that EventCheckers should only return TRUE when an event has occured,
- * and that the event is a TRANSITION between two detectable differences.
+ * Event checker for the corner test build. CheckBattery is a placeholder that
+ * never posts: the battery voltage never stops the robot.
  */
 
 #ifndef EVENTCHECKERS_H
