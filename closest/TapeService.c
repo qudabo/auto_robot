@@ -14,6 +14,7 @@
  *   reading below TAPE_OFF_THRESH  -> tape not seen
  *   reading in between             -> keep the previous decision
  * and "not seen" only counts after OFF_CONFIRM low readings in a row (short dropouts ignored).
+ * The corner sensors (CR, BR) also need CORNER_ON_CONFIRM high readings in a row to count as seen.
  *
  * LEDs (the blue LED CONTROL jumpers must be installed). They show the same
  * decision the state machine gets, after hysteresis, not the raw reading.
@@ -63,6 +64,10 @@
 // counts as off the tape (4 x 8 ms = about 30 ms). One bad reading, e.g. from a
 // supply dip when the motors pull hard, is ignored. Going ON the tape is immediate.
 #define OFF_CONFIRM      4
+// The corner sensors (CR forward, BR reversed) must read above TAPE_ON_THRESH this many readings
+// in a row before they count as on the tape, so one noisy reading can't start a corner turn
+// (costs 8 ms at a real corner). The other sensors go on at once.
+#define CORNER_ON_CONFIRM 2
 #define PRINT_EVERY      31     // readings between wiring-check prints (~250 ms)
 
 // Sensor index, used for every array below
@@ -105,6 +110,11 @@ static const uint16_t offThresh[NUM_TAPE_SENSORS] = {
 
 static uint8_t tapeSeen[NUM_TAPE_SENSORS];  // saved decision per sensor
 static uint8_t offCount[NUM_TAPE_SENSORS];  // readings in a row below the off threshold
+static uint8_t onCount[NUM_TAPE_SENSORS];   // readings in a row above the on threshold
+// Readings in a row above the on threshold needed to count as on the tape
+static const uint8_t onConfirm[NUM_TAPE_SENSORS] = {
+    1, 1, 1, 1, 1, CORNER_ON_CONFIRM, CORNER_ON_CONFIRM     // FL FC FR BL BC BR CR
+};
 static unsigned int reading[NUM_TAPE_SENSORS];  // last raw reading per sensor (ADC counts)
 static uint8_t currentMask = 0;             // last mask posted
 static uint8_t ledsFrozen = FALSE;          // Tape_FreezeLeds(): someone else owns the LEDs now
@@ -181,9 +191,15 @@ ES_Event RunTapeService(ES_Event ThisEvent)
         if (reading[i] > 1023) {
             // no reading yet: keep the previous decision
         } else if (reading[i] > onThresh[i]) {
-            tapeSeen[i] = TRUE;
             offCount[i] = 0;
+            if (onCount[i] < onConfirm[i]) {
+                onCount[i]++;
+            }
+            if (onCount[i] >= onConfirm[i]) {
+                tapeSeen[i] = TRUE;     // on for onConfirm readings in a row
+            }
         } else if (reading[i] < offThresh[i]) {
+            onCount[i] = 0;
             if (offCount[i] < OFF_CONFIRM) {
                 offCount[i]++;
             }
@@ -191,7 +207,8 @@ ES_Event RunTapeService(ES_Event ThisEvent)
                 tapeSeen[i] = FALSE;    // off for OFF_CONFIRM readings in a row
             }
         } else {
-            offCount[i] = 0;            // in between: keep the decision, restart the count
+            offCount[i] = 0;            // in between: keep the decision, restart the counts
+            onCount[i] = 0;
         }
         if (tapeSeen[i]) {
             newMask |= (1 << tapeBit[i]);

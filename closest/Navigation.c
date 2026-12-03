@@ -335,18 +335,18 @@ static void ResetSteering(int16_t speed)
 static void UpdateTarget(uint8_t m)
 {
     int8_t f = RowError(ON(m, FL_BIT), ON(m, FC_BIT), ON(m, FR_BIT), lastFrontErr);
-    int8_t b = 0;                           // back blind: the back row may still see the old line
+    int8_t b = RowError(ON(m, BL_BIT), ON(m, BC_BIT), ON(m, BR_BIT), lastBackErr);
     int8_t toField = reversed ? 1 : -1;     // forward the field is to the right, reversed travel-left
     int16_t t;
 
-    if (!backBlind) {
-        b = RowError(ON(m, BL_BIT), ON(m, BC_BIT), ON(m, BR_BIT), lastBackErr);
-    }
     if (afterTurn && (ES_Timer_GetTime() - blindStart) >= AFTER_TURN_MS) {
         afterTurn = FALSE;
     }
     lastFrontErr = f;
-    lastBackErr = b;
+    lastBackErr = b;                        // kept even when blind: the shot line-up uses it
+    if (backBlind) {
+        b = 0;                              // the back row may still see the old line: don't steer on it
+    }
     if (StraightOnLine(m)) {
         // v6: only FC and BC see tape: fully lined up. Straight NOW (no fade past the line).
         targetTurn = 0;
@@ -1008,7 +1008,14 @@ void Navigation_Pause(void)
 void Navigation_Resume(void)
 {
     uint32_t paused = ES_Timer_GetTime() - pauseStart;
+    uint32_t sinceCorner = pauseStart - blindStart;
+    uint8_t wasAfterCorner = (backBlind && sinceCorner < BLIND_MAX_MS)
+            || (afterTurn && sinceCorner < AFTER_TURN_MS);
 
+    // The robot sat still and may have been moved for the shot: the corner it just turned no
+    // longer matters, so the after-corner steering rules end here
+    backBlind = FALSE;
+    afterTurn = FALSE;
     // every "time since ..." this machine measures skips the pause
     blindStart += paused;
     swingStart += paused;
@@ -1019,6 +1026,12 @@ void Navigation_Resume(void)
     RobotTimer_Resume(CORNER_TIMER);
     RobotTimer_Resume(RAMP_TIMER);
     Harness_LogState("CT", "Resumed_after_shooter");
+    if (wasAfterCorner && (state == CT_KICK || state == CT_DRIVE || state == CT_PRE_SWING)) {
+        // The saved steering was worked out under the after-corner rules: redo it from the
+        // sensors now, with the normal rules
+        UpdateTarget(TravelMask(Tape_GetMask()));
+        ApplyTurn();
+    }
 }
 
 /* ============================ v2: line up before the shot ============================
