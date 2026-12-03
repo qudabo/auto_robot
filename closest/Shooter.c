@@ -1,13 +1,14 @@
 /*
  * File: Shooter.c
  *
- * Shooter FSM (see Shooter.h). Started by the tower tape sensor on Z-11; TopHSM pauses the
- * perimeter follow while it runs and resumes it on SHOOT_DONE.
+ * Shooter FSM (see Shooter.h). Started by TopHSM for a tower shot or a beacon shot; TopHSM
+ * pauses the perimeter follow while it runs and resumes it on SHOOT_DONE.
  *
- *   tower tape (Z-11) -> Spinup: brake drive motors, flywheels ON, servo down
- *                     -> Feed:   servo UP 45 deg, flywheels on        (SHOOT_FEED_MS)
- *                     -> Hold:   flywheels OFF, servo still up        (SHOOT_HOLD_MS = 5 s)
- *                     -> servo DOWN, SHOOT_DONE: keep following the perimeter
+ *   Spinup:  brake drive motors, flywheels ON, servo down             (CYCLE_SPINUP_MS)
+ *   Up:      servo slowly up, flywheels on                             (SERVO_RAMP_MS)
+ *   Hold:    servo up, flywheels on                                    (SERVO_HOLD_UP_MS)
+ *   Down:    flywheels OFF, servo slowly down                          (SERVO_RAMP_MS)
+ *   -> SHOOT_DONE
  *
  * Pins (Robot.h): Z-06 Darlington (flywheels), Z-08 feed servo, Z-11 tower tape sensor.
  * LED bank 3 shows 0x01 (LED1 only) while shooting, then goes back to what it showed.
@@ -23,19 +24,6 @@
 #include "Robot.h"
 #include "TestHarness.h"
 #include "Shooter.h"
-
-/* ---- Timing [TUNE] ---- */
-// Flywheels on, servo still down, before the feed. The flywheels need time to reach speed or
-// the ball comes out weak. 0 = flywheels and servo at the same moment.
-#define SHOOT_SPINUP_MS     1000
-// Servo up, flywheels still on: time for the ball to roll into the wheels and leave.
-// Ball still in the robot when the flywheels stop: raise it.
-#define SHOOT_FEED_MS       1000
-// Flywheels off, servo still up, then the servo goes down and the robot drives on.
-#define SHOOT_HOLD_MS       5000
-// After a shot, ignore the tower sensor this long (it may flicker as it leaves the tape).
-// The sensor must also leave the tape and come back on before it fires again.
-#define SHOOT_LOCKOUT_MS    2000
 
 /* ---- Feed servo [TUNE] ----
  * RC_Servo pulses are 1000..2000 us. A standard servo turns about 90 deg over that range,
@@ -84,8 +72,6 @@ static uint16_t CyclePulse(uint16_t step);
 static uint16_t shotStep = 0;       // servo ramp position, 0 = down .. SERVO_STEPS = up
 
 static ShooterState state = SH_IDLE;
-static uint32_t lastShotEnd = 0;
-static uint8_t shotDone = FALSE;    // at least one shot finished (lockout applies)
 static char savedLeds = 0;          // LED bank 3 before the shot
 
 static void SetState(ShooterState s, const char *name)
@@ -130,11 +116,6 @@ uint8_t Shooter_Busy(void)
     return state != SH_IDLE;
 }
 
-uint8_t Shooter_LockedOut(void)
-{
-    return shotDone && ((ES_Timer_GetTime() - lastShotEnd) < SHOOT_LOCKOUT_MS);
-}
-
 void Shooter_Start(void)
 {
     Robot_Stop();                       // all drive motors: brake
@@ -144,7 +125,7 @@ void Shooter_Start(void)
     savedLeds = LED_GetBank(LED_BANK3);
     LED_SetBank(LED_BANK3, LED_SHOOTING);
     RobotTimer_Start(SHOOT_TIMER, CYCLE_SPINUP_MS);
-    SetState(SH_SPINUP, "Shoot_flywheels_on_4s");
+    SetState(SH_SPINUP, "Shoot_flywheels_on");
 }
 
 /* ================= v5: servo cycle test (slow up, hold, slow down, forever) ================= */
@@ -188,7 +169,7 @@ static void CycleSpinup(void)
     Flywheels(TRUE);
     cycle = SC_SPINUP;
     RobotTimer_Start(SHOOT_TIMER, CYCLE_SPINUP_MS);
-    Harness_LogState("SH", "Cycle_flywheels_on_4s");
+    Harness_LogState("SH", "Cycle_flywheels_on");
 }
 
 void ServoCycle_Start(void)
@@ -299,8 +280,6 @@ ES_Event RunShooter(ES_Event ThisEvent)
             // servo back down and flywheels off: back to the perimeter follow
             Servo(SERVO_DOWN_US);
             LED_SetBank(LED_BANK3, savedLeds);
-            lastShotEnd = ES_Timer_GetTime();
-            shotDone = TRUE;
             SetState(SH_IDLE, "Shoot_done_servo_down");
             ret.EventType = SHOOT_DONE;
         }

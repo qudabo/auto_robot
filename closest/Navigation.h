@@ -17,7 +17,7 @@
 ES_Event RunNavigation(ES_Event ThisEvent);
 
 // Shooter build: freeze / unfreeze the whole follow (timers keep their time left, motors saved)
-uint8_t Navigation_CanPause(void);     // FALSE during the 3 s start wait
+uint8_t Navigation_OnStraight(void);   // TRUE while following a straight: a shot can start
 void Navigation_Pause(void);
 void Navigation_Resume(void);
 

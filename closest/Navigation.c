@@ -989,10 +989,10 @@ ES_Event RunNavigation(ES_Event ThisEvent)
 
 static uint32_t pauseStart = 0;
 
-// Not during the 3 s start wait (robot is being set down)
-uint8_t Navigation_CanPause(void)
+// Following a straight, either direction: not starting, searching, cornering or lining up
+uint8_t Navigation_OnStraight(void)
 {
-    return state != CT_WAIT;
+    return state == CT_DRIVE;
 }
 
 void Navigation_Pause(void)

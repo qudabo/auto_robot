@@ -1,17 +1,16 @@
 /*
  * File: Shooter.h
  *
- * Shooter FSM (2026-11-19). The tower tape sensor on Z-11 starts it (TOWER_TAPE_SEEN from
- * EventCheckers.c). TopHSM pauses the perimeter follow (Navigation_Pause), runs this FSM,
- * and when it returns SHOOT_DONE resumes the follow exactly where it stopped.
+ * Shooter FSM (2026-11-19). TopHSM starts it for each tower trigger (Z-11) and for each beacon
+ * shot, with the perimeter follow paused (Navigation_Pause), and resumes the follow after
+ * SHOOT_DONE.
  *
  *   Idle      flywheels off, servo down
  *   Spinup    drive motors braked, flywheels ON (Darlington, Z-06), servo still down,
- *             SHOOT_SPINUP_MS so the wheels are up to speed before the ball gets there
- *   Feed      servo up SERVO_FEED_DEG (Z-08): the ball rolls into the flywheels.
- *             Flywheels stay on SHOOT_FEED_MS
- *   Hold      flywheels OFF, servo still up, SHOOT_HOLD_MS (5 s)
- *   -> servo down, SHOOT_DONE: the robot keeps following the perimeter
+ *             CYCLE_SPINUP_MS so the wheels are up to speed before the ball gets there
+ *   Up        servo slowly up SERVO_FEED_DEG (Z-08): the ball rolls into the flywheels
+ *   Hold      servo up, flywheels on, SERVO_HOLD_UP_MS
+ *   Down      flywheels OFF, servo slowly down -> SHOOT_DONE
  *
  * Pins and numbers to tune are at the top of Shooter.c.
  */
@@ -28,9 +27,6 @@ void Shooter_Init(void);
 
 // TRUE from Shooter_Start until RunShooter returns SHOOT_DONE
 uint8_t Shooter_Busy(void);
-
-// TRUE for SHOOT_LOCKOUT_MS after a shot: a new tower trigger is ignored
-uint8_t Shooter_LockedOut(void);
 
 // Brake the drive motors, flywheels on, start the spin-up timer
 void Shooter_Start(void);
