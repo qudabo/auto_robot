@@ -154,7 +154,10 @@
 #define BEACON_ON_IS_HIGH   1
 #define BEACON_ON_ABOVE     699     // beacon700x2: a hit = reading of 700 or more (was 649). v21 (beacon_shoot v9): only a full 1023 reading; on above this (or below 1023-this if ON_IS_HIGH 0)
 #define BEACON_OFF_BELOW    400     // counts: off below this (hysteresis)
-#define BEACON_STABLE_MS    0       // v21: fire on the first 1023 sample (was 20)
+// A single noisy sample can't count: the reading must stay above BEACON_OFF_BELOW this long after
+// going above BEACON_ON_ABOVE. v21 had 0 (fire on the first 1023 sample), v20 had 20. If the
+// real beacon stops being seen, lower it back toward 0. [TUNE]
+#define BEACON_STABLE_MS    5
 
 // TEST MODE (2026-11-20): shooter only. Z-11 is ignored, the drive motors stay braked the whole
 // time and the perimeter follow doesn't run. The shooter fires ONCE, SHOOT_TEST_DELAY_MS after

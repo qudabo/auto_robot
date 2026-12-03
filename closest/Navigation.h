@@ -27,4 +27,18 @@ uint8_t Navigation_ShotAlignStep(uint8_t mask);  // each new mask: 1 done, 2 tur
 void Navigation_ShotAlignFlip(void);             // v3: sweep ran out: tank turn the other way
 uint8_t Navigation_Reversed(void);               // v7: TRUE = going CCW (driving backward)
 
+// For the serial log's snapshot line (TestHarness.c)
+typedef struct {
+    const char *state;      // the follow's current state (its last state-change name)
+    uint8_t reversed;       // TRUE = going CCW (driving backward)
+    int16_t turn;           // steering applied now (+ = travel-left)
+    int16_t target;         // steering the sensors ask for
+    int8_t frontErr;        // last front-row error (travel frame, -2..2)
+    int8_t backErr;         // last back-row error
+    uint8_t recovering;     // lead center off the tape: holding a turn toward the field
+    uint8_t backBlind;      // just turned: back row ignored
+    uint8_t afterTurn;      // within AFTER_TURN_MS of a corner
+} NavSnapshot;
+void Navigation_GetSnapshot(NavSnapshot *s);
+
 #endif /* NAVIGATION_H */

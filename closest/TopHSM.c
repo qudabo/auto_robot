@@ -58,6 +58,12 @@ static uint8_t postShotWait = FALSE;
 #define PRE_SHOT_MS        150
 static uint8_t preShotDrive = FALSE;
 static uint8_t towerPending = 0;        // tower triggers waiting for their shot
+// A flickering banner sensor gives several triggers at one tower: ignore a trigger during a
+// tower shot (the robot sits on that banner), and within TOWER_REPEAT_MS of the last accepted
+// one or of the follow resuming after a tower shot. Towers are much further apart. [TUNE]
+#define TOWER_REPEAT_MS    1000
+static uint32_t lastTowerTime = 0;
+static uint8_t towerSeenOnce = FALSE;
 
 // Beacon: timed tank turn TURN180_SPEED for TURN180_MS to face the inside of the field, then
 // the other way round to turn back. Tape is ignored during the turns.
@@ -286,6 +292,13 @@ ES_Event RunTopHSM(ES_Event ThisEvent)
     ret.EventParam = 0;
 
     if (ThisEvent.EventType == TOWER_TAPE_SEEN) {
+        if ((Busy() && !beaconRun)      // a tower shot is running: the robot sits on that banner
+                || (towerSeenOnce && (ES_Timer_GetTime() - lastTowerTime) < TOWER_REPEAT_MS)) {
+            Harness_LogState("SH", "Tower_ignored_repeat");
+            return ret;
+        }
+        towerSeenOnce = TRUE;
+        lastTowerTime = ES_Timer_GetTime();
         if (towerPending < 255) {
             towerPending++;
         }
@@ -332,6 +345,7 @@ ES_Event RunTopHSM(ES_Event ThisEvent)
         } else if (RobotTimer_Expired(ThisEvent, SHOOT_TIMER)) {
             postShotWait = FALSE;
             Harness_LogState("SH", "Post_shot_wait_done");
+            lastTowerTime = ES_Timer_GetTime();     // still on the banner: no repeat for TOWER_REPEAT_MS
             ResumeFollow();
         }
         return ret;
@@ -398,3 +412,31 @@ ES_Event RunTopHSM(ES_Event ThisEvent)
 }
 
 #endif /* SHOOT_TEST_TIMED */
+
+const char *TopHSM_Phase(void)
+{
+    if (preShotDrive) {
+        return "pre_shot";
+    }
+    if (turnPhase == 1) {
+        return "turn_in";
+    }
+    if (turnPhase == 2) {
+        return "turn_back";
+    }
+    if (shotAligning) {
+        return "line_up";
+    }
+    if (Shooter_Busy()) {
+        return beaconRun ? "shoot_beacon" : "shoot_tower";
+    }
+    if (postShotWait) {
+        return "after_shot";
+    }
+    return "follow";
+}
+
+uint8_t TopHSM_TowersQueued(void)
+{
+    return towerPending;
+}

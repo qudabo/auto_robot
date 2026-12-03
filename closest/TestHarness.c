@@ -16,6 +16,8 @@
 #include "Robot.h"
 #include "TapeService.h"
 #include "TestHarness.h"
+#include "Navigation.h"
+#include "TopHSM.h"
 #include <stdio.h>
 
 /*******************************************************************************
@@ -67,10 +69,6 @@ static void StartStep(uint8_t i);
 
 static uint8_t MyPriority;
 
-// Current state of each machine, for the snapshot line
-static const char *topState = "-";
-static const char *fpState = "-";
-static const char *fwState = "-";
 
 // Last motor command logged
 static int8_t lastLeft = 0;
@@ -94,8 +92,8 @@ uint8_t InitTestHarness(uint8_t Priority)
     ES_Event ThisEvent;
 
     MyPriority = Priority;
-    printf("\r\n# perimeter_test harness. Lines: S=state T=tape M=motors P=snapshot");
-    printf("\r\n# P,ms,top,fp,fw,FL FC FR BL BC BR,rawFL,rawFC,rawFR,rawBL,rawBC,rawBR,left,right,mV");
+    printf("\r\n# closest harness. Lines: S=state T=tape M=motors P=snapshot");
+    printf("\r\n# P,ms,follow_state,dir,shooter,towers_queued,FL FC FR BL BC BR CR,rawFL,rawFC,rawFR,rawBL,rawBC,rawBR,rawCR,turn,target,front_err,back_err,flags,left,right,mV");
 #ifdef MOTOR_TEST
     printf("\r\n# MOTOR_TEST: the state machines won't drive. Mark the floor before each step.");
     StartStep(0);
@@ -136,16 +134,6 @@ ES_Event RunTestHarness(ES_Event ThisEvent)
 
 void Harness_LogState(const char *machine, const char *state)
 {
-    // A new top-level state restarts its sub-machine, which logs its own first state
-    if (machine[0] == 'T') {
-        topState = state;
-        fpState = "-";
-        fwState = "-";
-    } else if (machine[1] == 'P') {
-        fpState = state;
-    } else if (machine[1] == 'W') {
-        fwState = state;
-    }
     printf("\r\nS,%lu,%s,%s", (unsigned long) ES_Timer_GetTime(), machine, state);
 }
 
@@ -187,26 +175,46 @@ void Harness_LogMotors(int8_t left, int8_t right, uint8_t brake)
 static void PrintSnapshot(void)
 {
     char bits[16];
+    char flags[4];
+    uint8_t n = 0;
+    NavSnapshot nav;
 
     SensorBits(Tape_GetMask(), bits);
-    printf("\r\nP,%lu,%s,%s,%s,%s,%u,%u,%u,%u,%u,%u,%u,%d,%d,%u",
-            (unsigned long) ES_Timer_GetTime(), topState, fpState, fwState, bits,
+    Navigation_GetSnapshot(&nav);
+    // R = recovering (turning back toward the field), B = back row ignored, A = after a corner
+    if (nav.recovering) {
+        flags[n++] = 'R';
+    }
+    if (nav.backBlind) {
+        flags[n++] = 'B';
+    }
+    if (nav.afterTurn) {
+        flags[n++] = 'A';
+    }
+    if (n == 0) {
+        flags[n++] = '-';
+    }
+    flags[n] = '\0';
+    printf("\r\nP,%lu,%s,%s,%s,%u,%s,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d,%d,%s,%d,%d,%u",
+            (unsigned long) ES_Timer_GetTime(), nav.state, nav.reversed ? "CCW" : "CW",
+            TopHSM_Phase(), TopHSM_TowersQueued(), bits,
             Tape_GetReading(0), Tape_GetReading(1), Tape_GetReading(2),
             Tape_GetReading(3), Tape_GetReading(4), Tape_GetReading(5), Tape_GetReading(6),
+            nav.turn, nav.target, nav.frontErr, nav.backErr, flags,
             lastLeft, lastRight, Robot_BatteryMv());
 }
 
 // "1 0 0 0 1 0 0": one digit per sensor, in the order FL FC FR BL BC BR CR
 static void SensorBits(uint8_t mask, char *out)
 {
-    const uint8_t bit[7] = { FL_BIT, FC_BIT, FR_BIT, BL_BIT, BC_BIT, BR_BIT, CR_BIT };
+    const uint8_t bit[NUM_TAPE_SENSORS] = { FL_BIT, FC_BIT, FR_BIT, BL_BIT, BC_BIT, BR_BIT, CR_BIT };
     uint8_t i;
 
-    for (i = 0; i < 7; i++) {
+    for (i = 0; i < NUM_TAPE_SENSORS; i++) {
         out[2 * i] = ON(mask, bit[i]) ? '1' : '0';
         out[2 * i + 1] = ' ';
     }
-    out[13] = '\0';
+    out[2 * NUM_TAPE_SENSORS - 1] = '\0';
 }
 
 #ifdef MOTOR_TEST

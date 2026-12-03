@@ -1,7 +1,8 @@
 /*
  * File: TopHSM.h
  *
- * Top-level service for the straight-line test build: runs StraightTest.c.
+ * Top-level service for the shooter build: the perimeter follow (Navigation.c), tower shots,
+ * the beacon run (see TopHSM.c).
  */
 
 #ifndef TOPHSM_H
@@ -22,5 +23,10 @@
 uint8_t InitTopHSM(uint8_t Priority);
 uint8_t PostTopHSM(ES_Event ThisEvent);
 ES_Event RunTopHSM(ES_Event ThisEvent);
+
+// For the serial log's snapshot line: what the shooter side is doing ("follow" = nothing,
+// the follow drives) and how many tower shots are waiting
+const char *TopHSM_Phase(void);
+uint8_t TopHSM_TowersQueued(void);
 
 #endif /* TOPHSM_H */

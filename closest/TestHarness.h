@@ -1,15 +1,22 @@
 /*
  * File: TestHarness.h
  *
- * Test harness for the perimeter test build. It runs as its own service and
- * prints a log on the serial port (115200 baud) while the robot drives:
+ * Test harness for the closest build. It runs as its own service and prints a log on the
+ * serial port (115200 baud) while the robot drives:
  *
- *   S,<ms>,<machine>,<state>      a state machine changed state (TOP, FP, FW or MT)
+ *   S,<ms>,<machine>,<state>      a state changed or something happened (CT = the follow,
+ *                                 SH = shooter / tower / beacon, MT = motor test)
  *   T,<ms>,<mask>,<FL FC FR BL BC BR CR>
  *                                 a tape sensor changed (mask in hex, then 1 = tape per sensor)
  *   M,<ms>,<left>,<right>         the motor command changed (-100..100 after MIN_DUTY; B = brake)
- *   P,<ms>,<top>,<fp>,<fw>,<FL FC FR BL BC BR CR>,<raw FL>,<raw FC>,<raw FR>,<raw BL>,<raw BC>,<raw BR>,<raw CR>,<left>,<right>,<mV>
- *                                 a snapshot every LOG_SNAPSHOT_MS
+ *   P,<ms>,<follow state>,<CW|CCW>,<shooter>,<towers queued>,<FL FC FR BL BC BR CR>,
+ *     <raw FL>,<raw FC>,<raw FR>,<raw BL>,<raw BC>,<raw BR>,<raw CR>,
+ *     <turn>,<target>,<front err>,<back err>,<flags>,<left>,<right>,<mV>
+ *                                 a snapshot every LOG_SNAPSHOT_MS. shooter: follow (nothing),
+ *                                 pre_shot, shoot_tower, after_shot, turn_in, shoot_beacon,
+ *                                 turn_back, line_up. turn/target: steering now / asked for
+ *                                 (+ = travel-left). flags: R recovering toward the field,
+ *                                 B back row ignored, A just after a corner, - none
  *
  * Every line is comma separated, so the log can be pasted into a spreadsheet.
  *
@@ -28,7 +35,7 @@
 #include "ES_Configure.h"
 #include "ES_Framework.h"
 
-#define LOG_SNAPSHOT_MS 100     // P line period; 100 ms is about 800 bytes/s at 115200 baud
+#define LOG_SNAPSHOT_MS 100     // P line period; 100 ms is about 1.5 kB/s (115200 baud carries 11.5 kB/s)
 
 uint8_t InitTestHarness(uint8_t Priority);
 uint8_t PostTestHarness(ES_Event ThisEvent);

@@ -22,8 +22,8 @@
  *   Pre_swing     corner seen: BASE_SPEED, still steering, for CORNER_SLOW_MS
  *   Swing         90 degree swing about the right wheel: first SWING_REV_MS with the right wheel
  *                 turning against the travel direction, then braked. Ends when the lead center
- *                 sensor is back on the tape (not before SWING_MS / 2) or after SWING_MS,
- *                 then SWING_EXTRA_MS more.
+ *                 sensor is back on the tape (not before half the swing time) or after the swing
+ *                 time (SWING_MS, REV_SWING_MS), then SWING_EXTRA_MS (REV_SWING_EXTRA_MS) more.
  *   Align         (reversed: a short ALIGN_BOOST first) pivot in place until FC and BC line up,
  *                 then a lighter kick and Drive.
  *   Bump_stop     brake BUMP_STOP_MS after a bumper hit, then follow (or search) the other way.
@@ -72,8 +72,8 @@
 #define ST_SPEED    75          // straight-driving speed (not in a corner turn)
 #define ST_KP       8           // points per unit of sideways offset
 #define ST_KH       6           // points per unit of angle
-#define ST_MAX      16          // biggest RIGHT correction (travel frame), in points
-#define ST_MAX_LEFT 11          // biggest LEFT correction (travel frame): 16 overshot, 12 too weak
+#define ST_MAX      16          // biggest correction toward the field, in points
+#define ST_MAX_LEFT 11          // biggest correction away from the field (forward: left): 16 overshot, 12 too weak
 #define FC_OFF_MIN  8           // lead center off the tape: at least this much correction toward the field, no ramp
 #define ST_RAMP     1          // the correction moves toward its target by this many points...
 #define RAMP_MS     20          // ...every this many ms (16 points takes about 320 ms)
@@ -109,12 +109,25 @@
 // longer (right wheel still locked) so the robot lines up fully with the new line.
 #define SWING_EXTRA_MS  400
 #define REV_SWING_SPEED 70      // v11: CCW corner swing power (was SWING_SPEED 60; stalled loaded with balls)
+// Reversed, the corner sensor is BR, 2.4" ahead of the axle in the travel direction instead of
+// CR's 3.8": it sees the new line 1.4" later, already past the point where the swing should
+// start. So no slow-down before a reverse swing. [TUNE]
+#define REV_CORNER_SLOW_MS  0
+// Reverse corner swing. The lead center (real BC) lands back on the new line at about 90 degrees
+// (BR sees the corner late), where forward FC lands at about 75: so no extra swing after it.
+// Over-turns: keep it 0. Short of the line afterwards: raise it in steps of 100. [TUNE]
+#define REV_SWING_EXTRA_MS  0
+// The same angle as SWING_MS at the faster reverse swing power (about 1240 ms)
+#define REV_SWING_MS        ((uint32_t) SWING_MS * SWING_SPEED / REV_SWING_SPEED)
 #define SWING_REV_MS    300     // right wheel runs BACKWARD this long at the start of the swing
 #define BLIND_MAX_MS    1500    // back row ignored at most this long after a corner (until BC sees tape)
 // After a corner, FC leaving the tape only forces a turn toward the field if the front row has
 // actually seen the line on that side. Before, with the side unknown, it always turned toward
 // the field, which drove the robot off the line when it came out of the turn on that side. [TUNE]
 #define AFTER_TURN_MS   1000
+// Following, every sensor off the tape this long (on top of each sensor's own off debounce)
+// before the robot gives up on the line and searches. [TUNE]
+#define LINE_LOST_MS    150
 
 /* ---- Search for the perimeter (start anywhere) [TUNE] ---- */
 #define SEARCH_SPEED        ST_SPEED    // straight while searching (75); starts with KICK_SPEED for KICK_MS
@@ -225,9 +238,12 @@ static void ShowPhase(uint8_t leds)
     }
 }
 
+static const char *stateName = "-";     // name of the current state, for the log snapshot
+
 static void SetState(CornerState s, const char *name)
 {
     state = s;
+    stateName = name;
     Harness_LogState("CT", name);
 }
 
@@ -355,10 +371,12 @@ static void UpdateTarget(uint8_t m)
         return;
     }
     t = (ST_KP * (f + b)) / 2 + ST_KH * (f - b);
-    if (t > ST_MAX_LEFT) {
-        t = ST_MAX_LEFT;                // left corrections capped lower: they overshoot
-    } else if (t < -ST_MAX) {
-        t = -ST_MAX;
+    // Corrections away from the field are capped lower (they overshot), toward the field higher.
+    // Forward the field is to the right (-), reversed it is travel-left (+).
+    if (t > (reversed ? ST_MAX : ST_MAX_LEFT)) {
+        t = reversed ? ST_MAX : ST_MAX_LEFT;
+    } else if (t < -(reversed ? ST_MAX_LEFT : ST_MAX)) {
+        t = -(reversed ? ST_MAX_LEFT : ST_MAX);
     }
     // Lead center left the tape: steer toward the field. f == 0 here means the side is unknown
     // (no side sensor has seen the line since the kick): right after a corner, don't guess.
@@ -492,13 +510,28 @@ static int16_t CornerSwingSpeed(void)
     return reversed ? REV_SWING_SPEED : SWING_SPEED;
 }
 
+static uint32_t CornerSlowMs(void)
+{
+    return reversed ? REV_CORNER_SLOW_MS : CORNER_SLOW_MS;
+}
+
+static uint32_t SwingMs(void)
+{
+    return reversed ? REV_SWING_MS : SWING_MS;
+}
+
+static uint32_t SwingExtraMs(void)
+{
+    return reversed ? REV_SWING_EXTRA_MS : SWING_EXTRA_MS;
+}
+
 static void BeginSwing(void)
 {
     swingStart = ES_Timer_GetTime();
     fcSeenOff = !ON(TravelMask(Tape_GetMask()), FC_BIT);
     SwingStartMotors(CornerSwingSpeed());
     RobotTimer_Start(KICK_TIMER, SWING_REV_MS);  // then right wheel locked (SwingLockedMotors)
-    RobotTimer_Start(CORNER_TIMER, SWING_MS);
+    RobotTimer_Start(CORNER_TIMER, SwingMs());
     SetState(CT_SWING, Dir("Swing_right", "Rev_swing"));
 }
 
@@ -508,27 +541,27 @@ static void BeginCornerTurn(void)
     if (reversed) {
         Harness_LogState("CT", "Rev_BR_on");
     }
-    if (CORNER_SLOW_MS == 0) {
+    if (CornerSlowMs() == 0) {
         BeginSwing();
         return;
     }
     baseSpeed = BASE_SPEED;             // corner approach at 50, not ST_SPEED
     ApplyTurn();
-    RobotTimer_Start(CORNER_TIMER, CORNER_SLOW_MS);
+    RobotTimer_Start(CORNER_TIMER, CornerSlowMs());
     SetState(CT_PRE_SWING, Dir("Corner_CR_on", "Rev_corner_slow"));
 }
 
 static void EndSwing(const char *why);
 
-// The swing reached its end (lead center back on, or SWING_MS): keep it going SWING_EXTRA_MS more
+// The swing reached its end (lead center back on, or the swing time): keep it going the extra time
 static void SwingExtra(const char *why)
 {
     Harness_LogState("CT", why);
-    if (SWING_EXTRA_MS == 0) {
+    if (SwingExtraMs() == 0) {
         EndSwing(Dir("Swing_done", "Rev_swing_done"));
         return;
     }
-    RobotTimer_Start(CORNER_TIMER, SWING_EXTRA_MS);
+    RobotTimer_Start(CORNER_TIMER, SwingExtraMs());
     SetState(CT_SWING_EXTRA, Dir("Swing_extra", "Rev_swing_extra"));
 }
 
@@ -584,12 +617,6 @@ static void StartAlignPivot(void)
     uint8_t m = TravelMask(Tape_GetMask());
 
     alignDir = AlignDir(m);
-    if (reversed && !Aligned(m) && alignDir == 0) {
-        // v9, CCW only: after the CCW corner FC and BC must line up. The rows can't tell
-        // which way it's off, so keep turning the way the CCW corner turns (left) until
-        // FC and BC are both on (or it passes straight, or ALIGN_MAX_MS).
-        alignDir = 1;
-    }
     if (Aligned(m) || alignDir == 0) {
         EndAlign(Aligned(m) ? "Align_ok" : "Align_unknown");   // lined up, or can't tell which way
         return;
@@ -662,23 +689,23 @@ static void BeginFindSlow(void)
 {
     RobotTimer_Stop(KICK_TIMER);
     ShowPhase(LED_FIND);
-    if (CORNER_SLOW_MS == 0) {
+    if (CornerSlowMs() == 0) {
         Harness_LogState("CT", "Search_CR_on");
         BeginFindSwing();
         return;
     }
     ResetSteering(BASE_SPEED);
     ApplyTurn();
-    RobotTimer_Start(CORNER_TIMER, CORNER_SLOW_MS);
+    RobotTimer_Start(CORNER_TIMER, CornerSlowMs());
     SetState(CT_FIND_SLOW, "Search_CR_on");
 }
 
-// Swing about the right wheel (the corner swing motors at SWING_SPEED) until FC and BC are
-// both on the tape
+// Swing about the right wheel (the corner swing motors and speed) until FC and BC are both on
+// the tape
 static void BeginFindSwing(void)
 {
     findArmed = OnLine(Tape_GetMask()) ? FALSE : TRUE;
-    SwingStartMotors(SWING_SPEED);
+    SwingStartMotors(CornerSwingSpeed());
     RobotTimer_Start(KICK_TIMER, SWING_REV_MS);    // then right wheel locked (SwingLockedMotors)
     RobotTimer_Start(CORNER_TIMER, FIND_SWING_MAX_MS);
     SetState(CT_FIND_SWING, "Find_swing_right");
@@ -829,7 +856,7 @@ ES_Event RunNavigation(ES_Event ThisEvent)
 
     case CT_FIND_SWING:
         if (RobotTimer_Expired(ThisEvent, KICK_TIMER)) {
-            SwingLockedMotors(SWING_SPEED);     // first part done: right wheel locked
+            SwingLockedMotors(CornerSwingSpeed());  // first part done: right wheel locked
         } else if (ThisEvent.EventType == TAPE_CHANGED) {
             if (!OnLine(m)) {
                 findArmed = TRUE;               // not both on: the next "both on" is the new line
@@ -844,7 +871,7 @@ ES_Event RunNavigation(ES_Event ThisEvent)
 
     case CT_FIND_EXTRA:
         if (RobotTimer_Expired(ThisEvent, KICK_TIMER)) {
-            SwingLockedMotors(SWING_SPEED);
+            SwingLockedMotors(CornerSwingSpeed());
         } else if (RobotTimer_Expired(ThisEvent, CORNER_TIMER)) {
             RobotTimer_Stop(KICK_TIMER);
             EndSwing("Find_done");              // brake, align, kick 75, Drive
@@ -889,13 +916,26 @@ ES_Event RunNavigation(ES_Event ThisEvent)
         if (ThisEvent.EventType == TAPE_CHANGED) {
             BackBlindCheck(m);
             if (raw == 0) {
-                // all white: straight (backward if reversed) until the corner sensor hits
-                BeginSearch(FALSE, Dir("All_white_straight", "All_white_straight_back"), TRUE);
-            } else if (CornerTrigger(m)) {
+                // all white: keep the steering as it is for LINE_LOST_MS (a dropout of every
+                // sensor at once is often a loose shared wire), then give up on the line
+                if (!RobotTimer_Running(CORNER_TIMER)) {
+                    RobotTimer_Start(CORNER_TIMER, LINE_LOST_MS);
+                    Harness_LogState("CT", "All_white_wait");
+                }
+                break;
+            }
+            if (RobotTimer_Running(CORNER_TIMER)) {
+                RobotTimer_Stop(CORNER_TIMER);  // a sensor is back: still on the line
+                Harness_LogState("CT", "Line_back");
+            }
+            if (CornerTrigger(m)) {
                 BeginCornerTurn();
             } else {
                 UpdateTarget(m);
             }
+        } else if (RobotTimer_Expired(ThisEvent, CORNER_TIMER)) {
+            // all white for LINE_LOST_MS: straight (backward if reversed) until the corner sensor hits
+            BeginSearch(FALSE, Dir("All_white_straight", "All_white_straight_back"), TRUE);
         }
         break;
 
@@ -913,12 +953,12 @@ ES_Event RunNavigation(ES_Event ThisEvent)
         } else if (ThisEvent.EventType == TAPE_CHANGED) {
             if (!ON(m, FC_BIT)) {
                 fcSeenOff = TRUE;
-            } else if (fcSeenOff && (ES_Timer_GetTime() - swingStart) >= SWING_MS / 2) {
+            } else if (fcSeenOff && (ES_Timer_GetTime() - swingStart) >= SwingMs() / 2) {
                 RobotTimer_Stop(CORNER_TIMER);
                 SwingExtra(Dir("Swing_FC_on", "Rev_swing_BC_on"));  // lead center back on: on the new line
             }
         } else if (RobotTimer_Expired(ThisEvent, CORNER_TIMER)) {
-            SwingExtra(Dir("Swing_time", "Rev_swing_time"));        // SWING_MS: about 90 degrees
+            SwingExtra(Dir("Swing_time", "Rev_swing_time"));        // swing time: about 90 degrees
         }
         break;
 
@@ -989,10 +1029,11 @@ ES_Event RunNavigation(ES_Event ThisEvent)
 
 static uint32_t pauseStart = 0;
 
-// Following a straight, either direction: not starting, searching, cornering or lining up
+// Following a straight, either direction: not starting, searching, cornering, lining up, or
+// waiting out an all-white moment
 uint8_t Navigation_OnStraight(void)
 {
-    return state == CT_DRIVE;
+    return (state == CT_DRIVE) && !RobotTimer_Running(CORNER_TIMER);
 }
 
 void Navigation_Pause(void)
@@ -1104,4 +1145,17 @@ void Navigation_ShotAlignFlip(void)
 uint8_t Navigation_Reversed(void)
 {
     return reversed;
+}
+
+void Navigation_GetSnapshot(NavSnapshot *s)
+{
+    s->state = stateName;
+    s->reversed = reversed;
+    s->turn = turn;
+    s->target = targetTurn;
+    s->frontErr = lastFrontErr;
+    s->backErr = lastBackErr;
+    s->recovering = recovering;
+    s->backBlind = backBlind;
+    s->afterTurn = afterTurn;
 }

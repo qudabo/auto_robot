@@ -1,7 +1,7 @@
 /*
  * File: TapeService.c
  *
- * Reads the 6 tape sensors, decides for each one whether it sees tape, posts
+ * Reads the 7 tape sensors every 2 ms, decides for each one whether it sees tape, posts
  * TAPE_CHANGED when any decision changes, and shows every decision on an LED.
  *
  * Sensor signal (measured):
@@ -13,8 +13,8 @@
  *   reading above TAPE_ON_THRESH   -> tape seen
  *   reading below TAPE_OFF_THRESH  -> tape not seen
  *   reading in between             -> keep the previous decision
- * and "not seen" only counts after OFF_CONFIRM low readings in a row (short dropouts ignored).
- * The corner sensors (CR, BR) also need CORNER_ON_CONFIRM high readings in a row to count as seen.
+ * "Not seen" only counts after OFF_CONFIRM low readings in a row (short dropouts ignored), and
+ * "seen" only after ON_CONFIRM high readings in a row (single spikes ignored).
  *
  * LEDs (the blue LED CONTROL jumpers must be installed). They show the same
  * decision the state machine gets, after hysteresis, not the raw reading.
@@ -59,16 +59,18 @@
 #define LED_RIGHT        0x04   // LED 3
 #define LED_CORNER       0x08   // LED 4 (bank 1 only): front-right corner sensor
 
-#define TAPE_SAMPLE_MS   8      // time between readings
-// A sensor must read below TAPE_OFF_THRESH this many readings in a row before it
-// counts as off the tape (4 x 8 ms = about 30 ms). One bad reading, e.g. from a
-// supply dip when the motors pull hard, is ignored. Going ON the tape is immediate.
-#define OFF_CONFIRM      4
-// The corner sensors (CR forward, BR reversed) must read above TAPE_ON_THRESH this many readings
-// in a row before they count as on the tape, so one noisy reading can't start a corner turn
-// (costs 8 ms at a real corner). The other sensors go on at once.
-#define CORNER_ON_CONFIRM 2
-#define PRINT_EVERY      31     // readings between wiring-check prints (~250 ms)
+// Time between readings. The ADC refreshes every pin about once a millisecond (AD.c), so
+// 2 ms gets a new reading each time (was 8 ms).
+#define TAPE_SAMPLE_MS   2
+// A sensor must read below TAPE_OFF_THRESH this many readings in a row before it counts as off
+// the tape (8 readings = 14-16 ms; was 4 x 8 ms = 32 ms). Short dropouts, e.g. a supply dip
+// when the motors pull hard, are ignored.
+#define OFF_CONFIRM      8
+// A sensor must read above TAPE_ON_THRESH this many readings in a row before it counts as on
+// the tape (3 readings = 4-6 ms; was 2 x 8 ms = 8 ms), so a noise spike shorter than that
+// can't start a corner turn or a steering correction.
+#define ON_CONFIRM       3
+#define PRINT_EVERY      125    // readings between wiring-check prints (~250 ms)
 
 // Sensor index, used for every array below
 #define FRONT_LEFT       0
@@ -111,10 +113,6 @@ static const uint16_t offThresh[NUM_TAPE_SENSORS] = {
 static uint8_t tapeSeen[NUM_TAPE_SENSORS];  // saved decision per sensor
 static uint8_t offCount[NUM_TAPE_SENSORS];  // readings in a row below the off threshold
 static uint8_t onCount[NUM_TAPE_SENSORS];   // readings in a row above the on threshold
-// Readings in a row above the on threshold needed to count as on the tape
-static const uint8_t onConfirm[NUM_TAPE_SENSORS] = {
-    1, 1, 1, 1, 1, CORNER_ON_CONFIRM, CORNER_ON_CONFIRM     // FL FC FR BL BC BR CR
-};
 static unsigned int reading[NUM_TAPE_SENSORS];  // last raw reading per sensor (ADC counts)
 static uint8_t currentMask = 0;             // last mask posted
 static uint8_t ledsFrozen = FALSE;          // Tape_FreezeLeds(): someone else owns the LEDs now
@@ -192,11 +190,11 @@ ES_Event RunTapeService(ES_Event ThisEvent)
             // no reading yet: keep the previous decision
         } else if (reading[i] > onThresh[i]) {
             offCount[i] = 0;
-            if (onCount[i] < onConfirm[i]) {
+            if (onCount[i] < ON_CONFIRM) {
                 onCount[i]++;
             }
-            if (onCount[i] >= onConfirm[i]) {
-                tapeSeen[i] = TRUE;     // on for onConfirm readings in a row
+            if (onCount[i] >= ON_CONFIRM) {
+                tapeSeen[i] = TRUE;     // on for ON_CONFIRM readings in a row
             }
         } else if (reading[i] < offThresh[i]) {
             onCount[i] = 0;

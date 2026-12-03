@@ -1,7 +1,7 @@
 /*
  * File: TapeService.h
  *
- * Simple service that reads the 6 tape sensors every 8 ms, decides for each
+ * Simple service that reads the 7 tape sensors every 2 ms, decides for each
  * one whether it sees tape (two thresholds, with hysteresis), posts
  * TAPE_CHANGED (param = tape mask) to the top-level HSM when any decision
  * changes, and shows every decision on LED banks 1 (front) and 2 (back).
